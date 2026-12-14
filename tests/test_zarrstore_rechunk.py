@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from tilegen.config import DatasetCfg, GlobalCfg, S3Cfg, VariableCfg, ZarrCfg
-from tilegen.zarrstore import ZarrStore
+from tilecube.config import DatasetCfg, VariableCfg
+from tilecube.zarrstore import ZarrStore
 
 LAT = np.arange(8, dtype="float64")
 LON = np.arange(10, dtype="float64")
@@ -38,12 +38,10 @@ def _day(idx: int) -> xr.DataArray:
 
 
 def _store(tmp_path, spatial_chunk, time_chunk=3) -> ZarrStore:
-    gcfg = GlobalCfg(s3=S3Cfg(bucket="unused"),
-                     zarr=ZarrCfg(time_chunk=time_chunk, spatial_chunk=spatial_chunk))
     dcfg = DatasetCfg(name="testds", version="v1", source="http_geotiff",
                       start=START, end=END,
                       variables={VARIABLE: VariableCfg(units="K")})
-    return ZarrStore(gcfg, dcfg, scene="scene00", local_only=True, out_dir=tmp_path)
+    return ZarrStore(dcfg, "scene00", str(tmp_path), time_chunk, spatial_chunk)
 
 
 def _populated(tmp_path, spatial_chunk=16):
@@ -65,11 +63,12 @@ def test_starts_unsplit_spatially(tmp_path):
 
 
 def test_rechunk_preserves_values_and_nans(tmp_path):
+    """Rechunk preserves values and nans."""
     store = _populated(tmp_path, spatial_chunk=16)
     with xr.open_zarr(store.mapper(), consolidated=True) as ds:
         before = ds[VARIABLE].values.copy()
 
-    store.gcfg.zarr.spatial_chunk = 4          # what the new config would say
+    store.spatial_chunk = 4          # what the new config would say
     result = store.rechunk()
 
     assert result["status"] == "done"
@@ -88,7 +87,7 @@ def test_rechunk_preserves_values_and_nans(tmp_path):
 def test_rechunk_keeps_the_store_sparse(tmp_path):
     """All-NaN slabs must not be written: chirts has 27 empty years per scene."""
     store = _populated(tmp_path, spatial_chunk=16)
-    store.gcfg.zarr.spatial_chunk = 4
+    store.spatial_chunk = 4
     result = store.rechunk()
 
     # 12 days / time_chunk 3 = 4 slabs; days 3-8 make one wholly empty slab
@@ -101,6 +100,7 @@ def test_rechunk_keeps_the_store_sparse(tmp_path):
 
 
 def test_rechunk_is_a_noop_when_already_correct(tmp_path):
+    """Rechunk is a noop when already correct."""
     store = _populated(tmp_path, spatial_chunk=4)
     assert store.rechunk()["status"] == "skipped"
 
@@ -108,7 +108,7 @@ def test_rechunk_is_a_noop_when_already_correct(tmp_path):
 def _halfway(tmp_path):
     """A store plus the copy an interrupted run would have left behind."""
     store = _populated(tmp_path, spatial_chunk=16)
-    store.gcfg.zarr.spatial_chunk = 4
+    store.spatial_chunk = 4
     store._promote_orig = store.promote
     store.promote = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("corte de luz"))
     with pytest.raises(RuntimeError, match="corte de luz"):
@@ -118,6 +118,7 @@ def _halfway(tmp_path):
 
 
 def test_rechunk_refuses_a_leftover_temp(tmp_path):
+    """Rechunk refuses a leftover temp."""
     store = _halfway(tmp_path)
     with pytest.raises(RuntimeError, match="rechunk a medio hacer"):
         store.rechunk()
@@ -143,7 +144,7 @@ def test_resume_promotes_the_leftover_copy(tmp_path):
 def test_failed_verification_leaves_the_original_alone(tmp_path):
     """The whole point of verifying before promoting."""
     store = _populated(tmp_path, spatial_chunk=16)
-    store.gcfg.zarr.spatial_chunk = 4
+    store.spatial_chunk = 4
     store._verify_copy = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("verificacion fallida"))
 
     with pytest.raises(RuntimeError, match="verificacion fallida"):
@@ -156,7 +157,8 @@ def test_failed_verification_leaves_the_original_alone(tmp_path):
 
 
 def test_keep_old_leaves_a_copy(tmp_path):
+    """Keep old leaves a copy."""
     store = _populated(tmp_path, spatial_chunk=16)
-    store.gcfg.zarr.spatial_chunk = 4
+    store.spatial_chunk = 4
     store.rechunk(keep_old=True)
     assert __import__("pathlib").Path(store.uri + ".old").exists()

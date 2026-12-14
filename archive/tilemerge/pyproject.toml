@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tilemerge"
+version = "0.1.0"
+description = "Re-slice tilegen zarr stores onto new scene boxes, merging overlapping old stores"
+requires-python = ">=3.10"
+dependencies = ["xarray", "zarr>=2.18", "s3fs", "fsspec", "dask", "numpy", "pandas",
+                "geopandas", "pyarrow", "pyyaml", "click"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+tilemerge = "tilemerge.cli:cli"
+
+[tool.setuptools.packages.find]
+include = ["tilemerge*"]

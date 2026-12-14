@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from tilegen.sources.base import Granule
-from tilegen.sources.edh import Era5EdhSource
+from tilecube.sources.base import Granule
+from tilecube.sources.edh import Era5EdhSource
 
 
 class _Cfg:
@@ -64,6 +64,7 @@ def _granule(dias=3, desde="2024-03-01"):
 # --- el estadístico nuevo -------------------------------------------------
 
 def test_min_toma_la_hora_mas_baja_del_dia(tmp_path):
+    """Min toma la hora mas baja del dia."""
     ds = _horario()
     src = _source(tmp_path, {"t2m_min": _Var(edh_hourly_variable="t2m",
                                              edh_hourly_statistic="min")}, ds)
@@ -90,6 +91,7 @@ def test_min_y_max_delimitan_el_dia_correcto(tmp_path):
 
 
 def test_min_descarta_dias_sin_las_24_horas(tmp_path):
+    """Min descarta dias sin las 24 horas."""
     ds = _horario().isel(valid_time=slice(0, 24 + 10))   # día 2 truncado
     src = _source(tmp_path, {}, ds)
     out = src._read_hourly(_granule(dias=2), "t2m", "min")
@@ -100,12 +102,14 @@ def test_min_descarta_dias_sin_las_24_horas(tmp_path):
 # --- que el estadístico nuevo esté aceptado en la validación --------------
 
 def test_mapping_acepta_min(tmp_path):
+    """Mapping acepta min."""
     src = _source(tmp_path, {"t2m_min": _Var(edh_hourly_variable="t2m",
                                              edh_hourly_statistic="min")}, None)
     assert src._mapping("t2m_min") == ("hourly", "t2m", "min")
 
 
 def test_mapping_rechaza_un_estadistico_desconocido(tmp_path):
+    """Mapping rechaza un estadistico desconocido."""
     src = _source(tmp_path, {"raro": _Var(edh_hourly_variable="t2m",
                                           edh_hourly_statistic="mediana")}, None)
     with pytest.raises(ValueError, match="edh_hourly_statistic"):
@@ -124,6 +128,7 @@ def test_sum_sigue_usando_la_ventana_corrida(tmp_path):
 
 
 def test_mean_promedia_las_24_horas(tmp_path):
+    """Mean promedia las 24 horas."""
     ds = _horario()
     src = _source(tmp_path, {}, ds)
     out = src._read_hourly(_granule(), "t2m", "mean")

@@ -1,7 +1,8 @@
 .git
 .work
+.venv*
 logs
 *.egg-info
 __pycache__
-docs/*.docx
-deploy/airflow
+archive
+tests

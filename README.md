@@ -1,267 +1,79 @@
-# tile_generation_module (`tilegen`)
+# tilecube
 
-Downloads climate datasets (ERA5, CHIRPS, CHIRTS, CPC, CFS — extensible) and
-publishes them to S3 as **per-scene Zarr cubes optimized for long time series**.
-A per-date **COG mosaic** format also exists, for maps (`--format cog`).
+Daily climate cube (ERA5, ERA5-Land, CPC, CHIRPS, CHIRTS) as **non-overlapping Zarr tiles** on S3, kept current by a daily job. Design and tile-size analysis: [docs/tiling_plan.md](docs/tiling_plan.md), [docs/tilecube_tiles.png](docs/tilecube_tiles.png).
 
-**Scenes** are 21 fixed named rectangles — one per country, small ones grouped,
-large ones split, extended offshore where there is coastline, plus index regions
-like Niño 3.4. They live in `config/scenes.yaml`, listed by `tilegen scenes` and
-drawn in `docs/escenas_borrador.png`. The same scene serves land and ocean
-variables: each dataset fills the pixels where it has data.
+- Grid: 15 deg tiles, lon edges -119+15k, lat edges 3+15k ([conf/grid.yml](conf/grid.yml); fixed after the first backfill). Names `N03_W074_15deg` (SW corner). Only the footprint of the scene boxes (31 tiles, nino34 included) is stored.
+- Layout: `s3://suyana-dev-tiles/cubes/{dataset}/{version}/{tile}.zarr`, ledgers in `.../_ledger/{tile}/`, registry in `cubes/_catalog/`.
+- The previous per-scene / COG generator (`tilegen`) and `tilemerge` live in [archive/](archive/README.md); nothing here imports them.
 
-## The idea
-
-One Zarr store per (dataset, scene): a single `time × lat × lon` cube with the
-dataset's full history. Reading 40 years for one point fetches only the chunks it
-needs, straight from S3:
-
-```python
-import xarray as xr
-
-ds = xr.open_zarr("s3://suyana-tiles/chirps/v2.0/peru.zarr")
-series = ds.precip.sel(latitude=-3.75, longitude=-73.25, method="nearest")
-series.sel(time=slice("1981-01-01", "2025-12-31")).plot()   # ~1 read per year
-```
-
-How it stays current:
-
-- The cube is created once with the dataset's **full time axis** (metadata only,
-  no space). Writing a day fills its slot, in any order; unwritten days are NaN.
-- A **ledger** (one JSON per variable) records which days are written and which
-  do not exist at the source, so re-runs skip straight to what is missing:
-  **every run is idempotent and resumable**, and a daily cron keeps it current.
-- "Does not exist at the source" is only recorded once the day is old enough that
-  the source really should have published it (`missing_after_days`, defaulting to
-  `lag_days + 30`). A recent day that is not there yet stays pending and is asked
-  for again next run. Without this, a source running late gets its unpublished
-  days frozen as permanent holes and the cron never picks them up — it keeps
-  running, reports no error, and silently stops advancing.
-
-**Why not Airflow/Kedro?** One machine, one user, state in S3, cron for
-orchestration. The stages are pure functions if an orchestrator is ever needed.
-
-**Why keep our own copy** when ARCO-ERA5, the DestinE mirror and CHIRPS in Earth
-Engine exist? We recompute nothing — values pass through untouched — but the
-copy buys one uniform layout across all datasets (same bucket, scenes,
-dimensions, one auth); independence from third-party mirrors that need tokens,
-change, or go down, which a payout calculation must not depend on; and
-reproducibility, since a trigger computed today must recompute identically in two
-years, which frozen versioned data (`chirps/v2.0/...`) gives and a live service
-does not. Cost is a few GB of S3 per scene. The limit: if **global** coverage or
-many more variables are ever needed, reading ARCO-ERA5/EDH directly wins.
-
-## S3 layout
+## Layout
 
 ```
-s3://suyana-tiles/
-  chirps/v2.0/peru.zarr/                    # cube: precip (time x lat x lon)
-  chirps/v2.0/bolivia.zarr/                 # same dataset, another scene
-  chirps/v2.0/_ledger/peru/precip.json      # which days are written
-  era5/daily-stats/nino34.zarr/             # t2m_mean, t2m_max, precip_sum, ...
-  chirps/v2.0/precip/s20w080/*.tif          # (cog format)
+conf/        every setting, one yml per concern (grid, storage, cube, regions, datasets/<name>)
+tilecube/    the package
+  cli.py        `tilecube` dispatcher (no logic)
+  runner.py     daily update, the Prefect entrypoint
+  backfill.py   build + validate + register tiles from the old scene stores
+  catalog.py    tile footprint, registry, coverage table and map
+  retrieve.py   read a region / bbox / points from the cube
+  tune.py       tile size / alignment search
+  scheme.py     tile grid maths
+  ingest.py     tile pipelines, crop to the owned pixels, backfill of one tile
+  pipeline.py   plan (ledger) -> fetch -> write for one tile; one shared request for all tiles
+  zarrstore.py  ALL storage I/O: tile stores, ledgers, parquet, zarr open, bytes (S3 or local)
+  config.py     loads conf/*.yml, DatasetCfg
+  sources/      one module per provider (cpc_psl, era5, edh, arco, http/ftp geotiff, cfs, cfsr)
+  utils/        retry, logging
+deploy/      Dockerfile and Prefect instructions
+docs/        runner reference, tiling plan, tile map
+tests/       pytest
+archive/     tilegen, tilemerge, Airflow, old docs and tests (see archive/README.md)
 ```
 
-Current coverage per dataset/variable/scene: `docs/cobertura.html`.
+## Commands
 
-## Install
+`tilecube` is only a dispatcher: each command is a module with `main(argv)`, and `python -m tilecube.<module>` runs the same code. `tilecube --help` lists them, `tilecube <command> --help` shows the arguments.
 
-```bash
-cd ~/tile_generation_module && pip install -e .           # development
-
-# from another environment (no clone needed)
-python -m venv .venv && . .venv/bin/activate
-pip install "git+https://github.com/dbrisaro/tile-generation-module.git@v0.4.0"
-```
-
-Install into its own venv rather than `~/.local`: the `s3fs`/`boto3` lower bounds
-are strict on purpose and fight whatever is already in a shared environment. The
-exact combination running in production is
-`~/tilegen-prod/repo-requirements-lock.txt`.
-
-**Reading the published cubes does not need tilegen** — `xarray` + `s3fs` is
-enough.
-
-Credentials: `~/.aws` or an instance role for S3; `~/.cdsapirc` for ERA5.
-
-## Usage
-
-```bash
-tilegen datasets                     # configured datasets
-tilegen scenes                       # the scene map (numbered)
-tilegen init-bucket                  # create the (private) bucket if missing
-
-tilegen plan -d chirps -x peru -s 2024-01-01 -e 2024-12-31   # downloads nothing
-tilegen run  -d chirps -x peru -s 2024-01-01 -e 2024-12-31   # only what is missing
-tilegen run  -d era5 -v t2m_mean -x nino34 -s 2024-01-01 -e 2024-01-31
-tilegen run  -d chirps -x peru -x bolivia    # several scenes in one run
-tilegen run  -d chirps -x peru               # no dates = latest available day
-tilegen run  -d chirps -x peru --local-only  # no S3, writes under .work/output/
-
-tilegen verify                     # what is in S3, and the gaps
-tilegen chunks                     # how each cube is chunked, and read cost
-tilegen chunks --stale             # only cubes that predate the current config
-```
-
-Also: `--overwrite`, `--workers N`, `--format cog` (uses `--bbox` instead of
-`-x/--scene`).
-
-`--retry-missing` re-asks for the days the ledger has marked as absent at the
-source, leaving what is already written alone. Use it when a source has caught
-up, or when a mark turned out to be wrong; `--overwrite` also works but ignores
-the whole ledger and re-downloads data that was already fine.
-
-### Long backfills
-
-Run in yearly blocks, chronologically — each run is short and resumable, so a
-failure just means relaunching:
-
-```bash
-for y in $(seq 1981 2025); do
-  tilegen run -d chirps -x peru -s $y-01-01 -e $y-12-31 || break
-done
-```
-
-**ERA5 has two routes.** The CDS is a queue that costs ~20 min per request
-regardless of size, so what matters is the *number* of requests, not their size —
-parallelism does not help. `cds_fetch_area` in `era5.yaml` therefore requests one
-window covering all 21 scenes and clips each scene locally: one request per month
-instead of one per month *per scene*. Without it, each scene requests its own
-window (still the case for `--bbox` runs).
-
-**Faster, no queue: the Earth Data Hub mirror.** With `--source era5_edh` reads
-go straight to the DestinE Zarr mirror — orders of magnitude faster for
-backfills. Needs an API key from https://earthdatahub.destine.eu in `~/.netrc`
-(`machine api.earthdatahub.destine.eu` / `password <key>`) and the `tilegen`
-conda environment (zarr>=3, Python 3.12).
-
-```bash
-for y in $(seq 1981 2026); do
-  tilegen run -d era5 --source era5_edh -x peru -s $y-01-01 -e $y-12-31 || break
-done
-```
-
-Mirror limits: no daily maxima, no wind gusts (`fg10_max` is CDS-only), and it
-trails ~1 month behind the present — so the daily cron stays on CDS.
-
-### Chunking
-
-A Zarr read pulls whole chunks, so a sub-scene's full record costs
-`days × chunk_lat × chunk_lon × 4` bytes — the time chunk does not enter into it.
-So `spatial_chunk` in `config.yaml` (currently **32**) is the knob that decides
-how cheap a small-area query is. It is a **cap**, not a size: a scene smaller
-than it lands in a single chunk, which is what made ERA5 scenes (~85×89 px at
-0.25°) unsplittable at the old value of 128.
-
-Chunk shape is fixed when a store is created, so config changes only reach new
-cubes. `tilegen rechunk` rewrites existing ones:
-
-```bash
-tilegen rechunk --dry-run              # what would change, and the cost
-tilegen rechunk -d era5 -x peru        # one cube
-tilegen rechunk -d era5                # a whole dataset
-tilegen rechunk -d era5 -x peru --resume   # promote what an interrupted run left
-```
-
-It builds a copy beside the original and promotes it only after verifying no data
-was lost, so an interrupted run leaves the cube intact plus a `{scene}.zarr.rechunk`
-to resume from or delete. All-NaN stretches are skipped, keeping cubes sparse.
-
-**Stop the cron first.** A rechunk and the daily update writing the same cube will
-lose data — the write lock does not reach across processes.
-
-## Automatic updates (cron)
-
-`lag_days` in each dataset YAML declares the source's publication delay; with no
-dates, `run` processes up to `today - lag_days`. A short backward range also
-picks up days that were published late:
-
-```cron
-LOG=~/tile_generation_module/.work/cron.log
-0  6 * * * tilegen run -d chirps -x peru -x bolivia -s $(date -d '-70 days' +\%F) >> $LOG 2>&1
-30 6 * * * tilegen run -d era5   -x peru -x nino34  -s $(date -d '-16 days' +\%F) >> $LOG 2>&1
-```
-
-## Adding a dataset or scene
-
-1. **Scene**: one entry in `config/scenes.yaml`, then regenerate the map with
-   `python3 docs/make_scenes_map.py`.
-2. **Daily GeoTIFFs over HTTP** (the common case): a `config/datasets/<name>.yaml`
-   with `source: http_geotiff` and the URL template — no code. See `chirps.yaml`.
-3. **Another API**: subclass `DataSource` in `tilegen/sources/` (implement
-   `granules()` and `fetch()`, ~40 lines — see `era5.py`) and register it in
-   `tilegen/sources/__init__.py`.
-
-## Hourly series at points (`extract-points`)
-
-A side job, separate from the daily cubes (it never reads or writes them):
-hourly ERA5 / ERA5-Land values at a list of points, for validating against
-weather stations. It reads the same Earth Data Hub hourly stores as the
-`era5_edh` source (`edh_hourly_store` in each dataset YAML, same key in
-`~/.netrc`).
-
-```bash
-pip install '.[points]'      # adds pyarrow
-tilegen extract-points \
-  --points s3://suyana-dev-validation/argentina/data/puntos_era5_hourly.csv \
-  -s 2016-01-01 -e 2026-09-30 \
-  --out s3://suyana-dev-validation/argentina/data/era5_hourly \
-  --aws-profile suyana-dev
-```
-
-- **Input:** a CSV with `point_id`, `lat`, `lon` (other columns are ignored).
-  `-e` defaults to the last hour in the store; `-d` and `-v` restrict datasets
-  and variables.
-- **Output:** one parquet per dataset and year, `<out>/<dataset>/<year>.parquet`,
-  in long format: `point_id, dataset, time_utc, variable, value, px_lat, px_lon`.
-- **Variables:** `era5` has `t2m, tp, u10, v10, wind_speed, swvl1..4`;
-  `era5-land` has `swvl1..4`. Soil layers: 1 = 0-7 cm, 2 = 7-28 cm,
-  3 = 28-100 cm, 4 = 100-289 cm. The gust (`fg10`) is not in EDH, so it is
-  skipped with a warning.
-- **Pixel:** the nearest one to each point, picked separately on each grid.
-  If that pixel has no data (ERA5-Land is land only, so a coastal point can fall
-  in the sea), the nearest pixel *with* data is used instead, within 5 pixels,
-  and the log says so. `px_lat` / `px_lon` always give the pixel actually used
-  (lon in -180..180).
-- **Re-running:** a year is skipped when its file already covers the same
-  period, variables and points (recorded in the parquet metadata). The current,
-  incomplete year is redone once the store has more hours. `--overwrite` redoes
-  everything.
-
-Units are the store's, unchanged:
-
-| variable | unit | meaning / conversion |
+| `tilecube ...` | Module | What it does |
 |---|---|---|
-| `t2m` | K | 2 m temperature. °C = K − 273.15 |
-| `tp` | m | precipitation **accumulated over the hour that ends at `time_utc`** (the 00:00 row is rain from 23:00 to 00:00). mm = m × 1000; the daily total of day D is 01:00 D .. 00:00 D+1 |
-| `u10`, `v10` | m/s | 10 m wind components (east, north) |
-| `wind_speed` | m/s | computed here: √(u10² + v10²). km/h = m/s × 3.6 |
-| `swvl1..4` | m³/m³ | volumetric soil water of each layer. % = × 100 |
+| `tune` | `tune.py` | tile size / alignment search, configured grid and chunk check, `--plot` map |
+| `catalog` (= `catalog tiles`) | `catalog.py` | build everything in `{root}/_catalog/`: `tiles.parquet` (footprint), `tiles_coverage.csv` (datasets registered per tile), `tiles_map.png` / `tiles_map.html` (tile colour = datasets available, regions of `regions.yml` overlaid) |
+| `catalog geometries` | `catalog.py` | check the boxes and boundaries files exist in `s3://suyana-dev-tiles/cubes/_geometries/`, create them from the originals if not |
+| `catalog regions` | `catalog.py` | append the scene boxes missing from `conf/regions.yml` and list every region with the tiles it touches |
+| `backfill -d DS` | `backfill.py` | build, validate and register tiles from the old scene stores (dry run unless `--execute`) |
+| `runner --job JOB` | `runner.py` | daily update of registered tiles ([docs/runner.md](docs/runner.md)); the Prefect entrypoint |
+| `retrieve get -d DS ...` | `retrieve.py` | save a region / bbox / points; `retrieve locate LON LAT` gives the tile |
 
-`time_utc` is UTC, as stored (Argentina is UTC−3: local = UTC − 3 h). Reads go
-by store chunk, with points grouped by the chunk their pixel falls in: for the
-349 Argentine points that is ~14.5 GB from EDH for 2016-2026, about 90 s per
-year for both datasets.
-
-## Code layout
-
+```bash
+pip install -e .                                   # conf/ is read from the repo; TILECUBE_CONF points elsewhere
+tilecube tune --sizes 12 15 --top-edge 33 --west-edge -119 --plot docs/tilecube_tiles.png
+tilecube catalog                                   # tiles.parquet + coverage csv + map png/html
+tilecube backfill -d cpc                           # dry run; --execute writes, validates and registers; --tiles/--regions to limit
+python -m tilecube.runner --job cpc [--regions peru] [--days 5] [--dry-run]   # same as: tilecube runner ...
+tilecube retrieve get -d cpc --region peru -v tmax -s 2020-01-01 -e 2020-12-31 -o peru.nc
+tilecube retrieve get -d cpc --points pts.csv -o out.parquet   # lon,lat columns
+pytest
 ```
-config -> tilegen/conf         convenience symlink (`config/...` paths still work)
-tilegen/conf/config.yaml       bucket, zarr chunks, COG options
-tilegen/conf/scenes.yaml       the scene map (21 named rectangles)
-tilegen/conf/datasets/*.yaml   one YAML per dataset (URL/CDS, variables, dates, nodata)
-tilegen/config.py              pydantic models + YAML loading
-tilegen/sources/               per-source adapters (http_geotiff, era5_cds, era5_edh,
-                               cfs_ncei, cfsr_gdex, cpc_psl)
-tilegen/assets.py              normalizes any source to a DataArray (lat, lon, float32, NaN)
-tilegen/zarrstore.py           the cube: creation, per-day writes, ledger, rechunk
-tilegen/zarr_pipeline.py       plan -> fetch -> write (zarr format)
-tilegen/grid.py                fixed MERIT-style tile grid (cog format)
-tilegen/tiler.py               COG cutting (cog format)
-tilegen/pipeline.py            plan -> fetch -> tile -> upload (cog format)
-tilegen/s3io.py                S3: bucket, listings, uploads with retry
-tilegen/points.py              hourly series at points (extract-points), to parquet
-tilegen/cli.py                 tilegen commands
-tests/                         grid, zarr writes, rechunk, EDH hourly aggregation,
-                               CPC, ERA5 fetch window, points extraction
+```python
+from tilecube.retrieve import Cube
+c = Cube()                                  # lazy xarray; Cube("/local/dir") for tests
+c.open_region("bolivia", "era5", ["t2m_mean"], slice("2020-01-01", "2020-12-31"))
+c.open_bbox("cpc", -80, -5, -70, 5)         # MissingCoverage if a tile is not available (allow_partial=True)
+c.open_point("chirps-v3", -70.1, -12.3)     # nearest pixel; also lists of points
 ```
+
+## Configuration (`conf/`)
+
+| File | What it tweaks |
+|---|---|
+| `grid.yml` | tile scheme: tile size, origin, tiles ignored when tuning |
+| `storage.yml` | bucket (`TILEGEN_BUCKET` overrides it), cube prefix, Zarr chunking, download workers, scene boxes / boundaries files (`<bucket>` is substituted) |
+| `cube.yml` | the tiled datasets (pixel size, ocean tiles, old-store prefix) and, under each, its daily jobs (window, variables, source) |
+| `regions.yml` | named bboxes (scenes, countries) for `--regions` and `retrieve --region`; add `name: {bbox: [W, S, E, N]}` |
+| `datasets/<name>.yml` | each provider dataset: URLs / CDS request, variables, lag, start |
+
+`--root DIR` (or `--local-only` on the runner) redirects everything to a local directory.
+
+## Deploy
+
+On the shared Prefect platform `python -m tilecube.runner` is enough as the entrypoint: see [deploy/README.md](deploy/README.md).

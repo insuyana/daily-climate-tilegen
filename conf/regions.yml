@@ -1,0 +1,71 @@
+# Registered regions: name -> bbox [W, S, E, N] in lon/lat. Add a region here and it is retrievable at once.
+regions:
+  argentina_sur:
+    bbox: [-73.75, -55.25, -63.5, -41.75]
+    type: scene
+  argentina_norte:
+    bbox: [-72.0, -42.25, -53.5, -21.75]
+    type: scene
+  brasil_sur:
+    bbox: [-57.75, -34.0, -48.0, -22.5]
+    type: scene
+  brasil_centro_oeste:
+    bbox: [-61.75, -24.25, -45.75, -7.25]
+    type: scene
+  brasil_sudeste:
+    bbox: [-53.25, -25.5, -32.25, -14.0]
+    type: scene
+  brasil_nordeste:
+    bbox: [-49.0, -18.5, -32.25, -1.0]
+    type: scene
+  brasil_norte:
+    bbox: [-74.0, -13.75, -45.5, 5.5]
+    type: scene
+  mexico_sur:
+    bbox: [-102.25, 14.5, -86.5, 22.5]
+    type: scene
+  mexico_norte:
+    bbox: [-118.5, 18.0, -97.0, 32.75]
+    type: scene
+  bolivia:
+    bbox: [-69.75, -23.0, -57.25, -9.5]
+    type: scene
+  colombia:
+    bbox: [-81.75, -4.25, -66.75, 13.5]
+    type: scene
+  ecuador:
+    bbox: [-92.25, -5.25, -75.0, 1.75]
+    type: scene
+  peru:
+    bbox: [-81.5, -18.5, -68.5, -0.0]
+    type: scene
+  paraguay:
+    bbox: [-62.75, -27.75, -54.25, -19.25]
+    type: scene
+  uruguay:
+    bbox: [-58.5, -35.0, -53.0, -30.0]
+    type: scene
+  venezuela:
+    bbox: [-73.5, 0.5, -59.75, 12.25]
+    type: scene
+  centroamerica:
+    bbox: [-92.25, 5.25, -77.0, 18.5]
+    type: scene
+  guayanas:
+    bbox: [-61.5, 1.0, -51.5, 8.75]
+    type: scene
+  antillas_mayores:
+    bbox: [-85.0, 17.25, -64.25, 27.5]
+    type: scene
+  antillas_menores:
+    bbox: [-70.25, 10.0, -59.25, 18.75]
+    type: scene
+  nino34:
+    bbox: [-170.0, -5.0, -120.0, 5.0]
+    type: scene
+  chile_sur:
+    bbox: [-75.75, -56.0, -66.25, -43.5]
+    type: scene
+  chile_norte:
+    bbox: [-81.0, -44.25, -66.75, -17.25]
+    type: scene

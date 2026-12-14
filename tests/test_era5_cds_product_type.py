@@ -20,8 +20,8 @@ import types
 
 import pytest
 
-from tilegen.sources.base import Granule
-from tilegen.sources.era5 import Era5CdsSource
+from tilecube.sources.base import Granule
+from tilecube.sources.era5 import Era5CdsSource
 
 
 class _Stop(Exception):
@@ -92,6 +92,7 @@ def test_era5_land_no_manda_product_type(tmp_path, pedido):
 
 
 def test_el_resto_del_pedido_no_cambia(tmp_path, pedido):
+    """El resto del pedido no cambia."""
     p = _fetch(LAND, tmp_path, pedido)
     r = p["request"]
     assert r["variable"] == ["snow_cover"]
@@ -113,10 +114,7 @@ def test_el_cache_no_se_pisa_entre_datasets(tmp_path, pedido):
 
 def test_la_config_real_de_cada_dataset_es_la_correcta():
     """Lo que se fija arriba tiene que coincidir con los YAML de verdad."""
-    from pathlib import Path
+    from tilecube.config import load_dataset
 
-    from tilegen.config import load_dataset
-
-    conf = Path("tilegen/conf")
-    assert getattr(load_dataset(conf, "era5"), "cds_product_type", None) == "reanalysis"
-    assert getattr(load_dataset(conf, "era5-land"), "cds_product_type", None) is None
+    assert getattr(load_dataset("era5"), "cds_product_type", None) == "reanalysis"
+    assert getattr(load_dataset("era5-land"), "cds_product_type", None) is None

@@ -1,0 +1,27 @@
+# tilemerge settings. Edit here, not in code.
+bucket: suyana-dev-tiles
+# New stores go under this prefix: s3://{bucket}/{out_prefix}/{dataset path}/{scene}.zarr
+# (old stores are only read, never written, so no overwrite / delete permissions are needed)
+out_prefix: sources
+
+new_boxes: s3://suyana-dev-pricing/geometries/scene_boxes.parquet
+old_boxes: /home/jupyter-gabriel/suyana/pricing_projects/outputs/bounding_boxes_catalog.parquet
+
+# An old scene is a source only if it adds at least this fraction of the new box.
+min_gain: 0.005
+# A new scene with a larger uncovered fraction than this is skipped (0 = any gap skips it).
+# 1.0 = never skip: uncovered cells are written as NaN (backfill them later with tilegen).
+max_gap: 1.0
+
+# tilegen chunking (time, latitude, longitude) and years written per region block.
+chunks: {time: 365, latitude: 32, longitude: 32}
+time_block_years: 5
+
+# CLI name -> {dataset}/{version} path inside the bucket. Only these are migrated.
+datasets:
+  era5: era5/daily-stats
+  era5-land: era5-land/daily-stats
+  cpc: cpc/v1.0
+  #chirts: chirts/v1.0
+  chirts-era5: chirts/experimental
+  chirps-v3: chirps/v3.0

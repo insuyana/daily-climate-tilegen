@@ -1,0 +1,24 @@
+# Where the cube lives, how it is chunked and how a daily run behaves.
+# `<bucket>` in any value below is replaced by `bucket`; the TILEGEN_BUCKET env var overrides `bucket`.
+
+# --- location -------------------------------------------------------------------------------------------------
+bucket: suyana-dev-tiles
+prefix: cubes              # cube root = s3://<bucket>/<prefix>
+scenes_prefix: sources     # old per-scene stores (read only, used by `tilecube backfill`); per-dataset override in cube.yml
+
+# --- chunking of every tile store (Zarr) ----------------------------------------------------------------------
+chunk_px_per_deg: 2        # spatial chunk = 2 px per degree of tile = 30 px, divides 60/150/30/300 (ERA5/ERA5-Land/CPC/CHIRPS)
+time_chunk: 365            # days per chunk: a point series reads ~1 object per year
+
+# --- daily update (`tilecube.runner`); the scratch dir is TILEGEN_WORKDIR ---------------------------------------
+workers: 6                 # parallel granule downloads (HTTP sources only)
+keep_local: false          # keep downloaded source files after writing
+
+# --- scene boxes and boundaries behind the tile footprint (`tilecube catalog`) --------------------------------
+# The two files under <bucket> are edited copies of the suyana-dev-pricing originals (which stay untouched):
+# mexico_norte miny 17.75 -> 18 (17.75 would need a whole 15 deg store for one pixel row), brasil_sudeste
+# maxx -28.75 -> -32.25 (Trindade island), boundaries clipped to the new boxes.
+source_boxes: s3://suyana-dev-pricing/geometries/scene_boxes.parquet          # originals, only read
+source_boundaries: s3://suyana-dev-pricing/geometries/scene_boundaries.parquet
+boxes: s3://<bucket>/<prefix>/_geometries/scene_boxes.parquet
+boundaries: s3://<bucket>/<prefix>/_geometries/scene_boundaries.parquet

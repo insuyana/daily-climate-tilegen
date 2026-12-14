@@ -21,9 +21,9 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-import tilegen.sources.era5 as era5
-from tilegen.sources.base import Granule
-from tilegen.sources.era5 import Era5CdsSource
+import tilecube.sources.era5 as era5
+from tilecube.sources.base import Granule
+from tilecube.sources.era5 import Era5CdsSource
 
 
 class _Var:
@@ -79,6 +79,7 @@ def _fechas(assets):
 
 
 def test_archivo_viejo_incompleto_se_vuelve_a_bajar(tmp_path, cds, monkeypatch):
+    """Archivo viejo incompleto se vuelve a bajar."""
     src = Era5CdsSource(_Cfg(), tmp_path)
     _nc(src.workdir / "era5_t2m_mean_202609_-170_-57_-32_35.nc", [1])  # el del 7-sep
     assets = src.fetch(_g(1, 2, 3))
@@ -87,6 +88,7 @@ def test_archivo_viejo_incompleto_se_vuelve_a_bajar(tmp_path, cds, monkeypatch):
 
 
 def test_archivo_completo_no_se_pide(tmp_path, cds):
+    """Archivo completo no se pide."""
     src = Era5CdsSource(_Cfg(), tmp_path)
     _nc(src.workdir / "era5_t2m_mean_202609_-170_-57_-32_35.nc", [1, 2, 3])
     assert _fechas(src.fetch(_g(2, 3))) == [2, 3]
@@ -94,6 +96,7 @@ def test_archivo_completo_no_se_pide(tmp_path, cds):
 
 
 def test_dia_no_publicado_se_pide_una_vez_por_corrida(tmp_path, cds):
+    """Dia no publicado se pide una vez por corrida."""
     cds["publicado_hasta"] = 2
     peru = Era5CdsSource(_Cfg(), tmp_path)
     bolivia = Era5CdsSource(_Cfg(), tmp_path)

@@ -1,0 +1,52 @@
+# The datasets in the cube and the daily jobs that keep them current.
+#
+# One entry per dataset; the key is also the file conf/datasets/<key>.yml (variables, source, start date, lag).
+# Fields of a dataset:
+#   res:           native pixel size in degrees (sets the tile pixel grid).
+#   ocean:         true = also tile the ocean-only scenes (those in grid.yml `align_ignore`, e.g. nino34).
+#   scenes_prefix: where its old per-scene stores live, read by `tilecube backfill`
+#                  (default: `scenes_prefix` of storage.yml; "" = bucket root).
+#   jobs:          daily jobs, run as `python -m tilecube.runner --job <job name>`. Job names are global. Omit it
+#                  for a dataset that is tiled but not updated daily. Fields of a job:
+#     days:        look-back window: each run covers [today - days, today]. The ledger skips days already
+#                  written, so a longer window only costs a check. A gap longer than `days` is NOT filled by the
+#                  daily run: widen it once with `--days N` / `--start-date`.
+#     variables:   restrict the job to these variables (default: all of the dataset). `--variables` replaces it.
+#     source:      source of this job (default: `source` of conf/datasets/<key>.yml). `--source` replaces it.
+#   Old tilegen `scenes: land|all` of a job is now `ocean` of the dataset; `--land-only` drops the ocean tiles for one run.
+
+cpc:
+  res: 0.5
+  jobs:
+    cpc: {days: 45}
+
+# One job per (source, variables) group. Run any of them with another source/variables for a single call:
+#   --job era5 --source era5_edh --variables sd_mean     (sources: era5_cds, era5_edh, era5_arco_geo, era5_arco_time)
+# With era5_cds all tiles share ONE CDS request (cds_fetch_area); the EDH / ARCO mirrors have no queue.
+era5:
+  res: 0.25
+  ocean: true
+  jobs:
+    era5: {days: 45, source: era5_cds, variables: [t2m_mean, t2m_max, t2m_min, precip_sum, ssrd_sum, sd_mean, rsn_mean, fg10_max]}
+    # Mirror alternatives (no CDS queue); uncomment to use them instead of / next to era5:
+    # era5-arco-geo:     {days: 45, source: era5_arco_geo, variables: [t2m_mean, t2m_max, t2m_min, precip_sum, ssrd_sum, fg10_max]}
+    # era5-edh: {days: 90, source: era5_edh,      variables: [sd_mean, rsn_mean, swvl1]}   # swvl1 only exists in EDH, updated monthly
+
+era5-land:
+  res: 0.1
+  jobs:
+    era5-land: {days: 120, source: era5_edh}
+
+chirps-v3:
+  res: 0.05
+  jobs:
+    chirps-v3: {days: 120}
+
+chirts-era5:
+  res: 0.05
+  jobs:
+    chirts-era5: {days: 70}
+
+chirts:                   # v1.0: tiled, no daily job
+  res: 0.05
+  scenes_prefix: ""       # its scene stores are at the bucket root

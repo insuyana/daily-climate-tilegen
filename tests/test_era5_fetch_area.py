@@ -12,7 +12,7 @@ Los dos riesgos son:
 """
 import datetime as dt
 
-from tilegen.sources.era5 import Era5CdsSource
+from tilecube.sources.era5 import Era5CdsSource
 
 
 class _Var:
@@ -69,33 +69,25 @@ def test_sin_ventana_compartida_cada_escena_baja_lo_suyo(tmp_path):
 
 
 def test_sin_ventana_compartida_no_se_pide_global_por_accidente(tmp_path):
-    """Sin bbox de escena Y sin ventana común, area queda None = global.
-
-    Es el contrato viejo (pedido global), pero conviene que quede explícito:
-    si alguna vez `area` se deja de setear, el pedido se vuelve global y caro.
-    """
+    """Sin bbox de escena Y sin ventana común, area queda None = global."""
     s = Era5CdsSource(_Cfg(None), tmp_path)
     assert s.fetch_area is None
 
 
 def test_shared_downloads_sigue_a_la_config(tmp_path):
-    """El pipeline usa esta bandera para NO borrar el archivo entre escenas.
-
-    Si diera False con la ventana configurada, cada escena volvería a pedir el
-    mes al CDS y el cambio no serviría para nada.
-    """
+    """El pipeline usa esta bandera para NO borrar el archivo entre escenas."""
     assert _src(tmp_path, VENTANA, PERU).shared_downloads is True
     assert _src(tmp_path, None, PERU).shared_downloads is False
 
 
 def test_la_ventana_configurada_cubre_las_escenas_reales(tmp_path):
     """Si una escena se sale de la ventana, su recorte saldría vacío."""
-    from tilegen.config import load_scenes
-    from pathlib import Path
-    escenas = load_scenes(Path("tilegen/conf"))
+    from tilecube.config import regions
     minx, miny, maxx, maxy = VENTANA
-    for nombre, cfg in escenas.items():
-        sminx, sminy, smaxx, smaxy = cfg.bbox
+    for nombre, cfg in regions().items():
+        if cfg["type"] != "scene":
+            continue
+        sminx, sminy, smaxx, smaxy = cfg["bbox"]
         assert minx <= sminx and smaxx <= maxx, f"{nombre} se sale en longitud"
         assert miny <= sminy and smaxy <= maxy, f"{nombre} se sale en latitud"
 
@@ -108,69 +100,3 @@ def test_un_granulo_por_mes_no_por_dia(tmp_path):
     assert len(gs) == 3, [g.key for g in gs]
     assert [g.key for g in gs] == [
         "era5:fg10_max:1995-06", "era5:fg10_max:1995-07", "era5:fg10_max:1995-08"]
-
-
-# --- un solo pedido por mes para toda la corrida --------------------------
-
-class _PlanFalso:
-    def __init__(self, missing):
-        self.missing = missing
-
-
-class _TuboFalso:
-    def __init__(self, src, scene):
-        self.source = src
-        self.scene = scene
-
-
-class _SourceFalso:
-    """Cuenta los pedidos: lo que importa es cuántos, y con qué días."""
-    shared_downloads = True
-
-    def __init__(self):
-        self.pedidos = []
-
-    def granules(self, variables, dates):
-        from tilegen.sources.era5 import Era5CdsSource
-        return Era5CdsSource.granules(self, variables, dates)
-
-    cfg = type("c", (), {"name": "era5"})()
-
-    def fetch(self, granule):
-        self.pedidos.append((granule.variable, granule.dates))
-
-
-def _dias(*n):
-    return [dt.date(2026, 10, d) for d in n]
-
-
-def test_los_dias_de_todas_las_escenas_se_piden_de_una_sola_vez():
-    """Dos escenas con distinto atraso tienen que dar UN pedido, no dos.
-
-    Es el caso que cortaba la corrida: mexico_norte pedía snowc_mean con 2
-    días y mexico_sur volvía a pedir el mismo mes con 8, y cada pedido espera
-    horas en la cola del CDS.
-    """
-    from tilegen.cli import _pedir_una_vez
-
-    src = _SourceFalso()
-    trabajos = [
-        (_TuboFalso(src, "mexico_norte"), _PlanFalso({"snowc_mean": _dias(1, 2)})),
-        (_TuboFalso(src, "mexico_sur"), _PlanFalso({"snowc_mean": _dias(1, 2, 3, 4, 5, 6, 7, 8)})),
-    ]
-    _pedir_una_vez(trabajos)
-
-    assert len(src.pedidos) == 1
-    variable, dias = src.pedidos[0]
-    assert variable == "snowc_mean"
-    assert dias == _dias(1, 2, 3, 4, 5, 6, 7, 8)
-
-
-def test_sin_ventana_compartida_no_se_adelanta_nada():
-    """Sin cds_fetch_area cada escena baja su propia ventana: no hay nada que juntar."""
-    from tilegen.cli import _pedir_una_vez
-
-    src = _SourceFalso()
-    src.shared_downloads = False
-    _pedir_una_vez([(_TuboFalso(src, "peru"), _PlanFalso({"snowc_mean": _dias(1)}))])
-    assert src.pedidos == []

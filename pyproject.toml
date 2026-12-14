@@ -3,9 +3,9 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tilegen"
+name = "tilecube"
 version = "0.2.0"
-description = "Download climate datasets (ERA5, CHIRPS, CHIRTS, ...) and publish them to S3 as a fixed tile grid of COGs"
+description = "Daily climate cube (ERA5, CHIRPS, CHIRTS, CPC) as non-overlapping Zarr tiles on S3"
 requires-python = ">=3.10"
 # Los lower bounds de la familia S3 no son decorativos: sin ellos pip resuelve
 # s3fs 0.4.2 (2020, pre-async). boto3 sin cota baja arrastra un botocore nuevo
@@ -30,20 +30,20 @@ dependencies = [
     "fsspec>=2024.6.0",
     "dask",
     "pandas",
+    "geopandas",
+    "pyarrow>=14",
+    "shapely",
 ]
 
-[project.optional-dependencies]
-# Sólo para `tilegen extract-points` (series horarias en puntos, a parquet).
-# Aparte para no cambiar lo que instala el flujo diario.
-points = ["pyarrow>=14"]
-
 [project.scripts]
-tilegen = "tilegen.cli:cli"
+tilecube = "tilecube.cli:cli"
 
 [tool.setuptools.packages.find]
-include = ["tilegen*"]
+include = ["tilecube*"]
 
-# Los YAML de configuración viven en tilegen/conf/ para que viajen dentro del
-# wheel; `config/` en la raíz del repo es un symlink a ese directorio.
-[tool.setuptools.package-data]
-tilegen = ["conf/*.yaml", "conf/datasets/*.yaml"]
+# The yml files live in /conf, outside the package: install editable (`pip install -e .`, what Prefect does) or set
+# TILECUBE_CONF to a copy of the folder.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

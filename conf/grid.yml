@@ -1,0 +1,8 @@
+# Tile grid (scheme geo_v1). Edges sit at origin + k*tile_deg, so lon edges are -119+15k and lat edges 3+15k
+# (33, 18, 3, -12, ...). Changing tile_deg or origin changes every tile name: make it a new scheme, never edit it
+# after the first backfill.
+scheme: geo_v1
+tile_deg: 15
+origin: [-119, 3]          # [lon edge, lat edge]
+# Tiled, but ignored when searching for the best alignment (`tilecube tune`).
+align_ignore: [nino34]

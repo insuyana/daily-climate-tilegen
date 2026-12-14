@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from tilegen.sources.edh import Era5EdhSource
+from tilecube.sources.edh import Era5EdhSource
 
 
 class _Cfg:
@@ -86,10 +86,7 @@ def test_un_cuarto_de_grado_sigue_cubriendo(tmp_path):
 
 
 def test_el_colchon_no_se_sale_de_la_grilla(tmp_path):
-    """Con el bbox pegado al borde del store, el colchón no puede dar la vuelta.
-
-    En 0..360 pedir -0.1 no devuelve la última columna: devuelve vacío.
-    """
+    """Con el bbox pegado al borde del store, el colchón no puede dar la vuelta."""
     da = _grid(0.0, 90.0, 0.1, 3600, 1472)          # el store real, en 0..360
     out = _crop(da, (-170.0, -57.0, -32.0, 35.0), tmp_path)
     assert out.longitude.size > 0 and out.latitude.size > 0

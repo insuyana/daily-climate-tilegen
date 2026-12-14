@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from tilegen.config import (DatasetCfg, GlobalCfg, S3Cfg, VariableCfg, ZarrCfg)
-from tilegen.zarrstore import ZarrStore
+from tilecube.config import DatasetCfg, VariableCfg
+from tilecube.zarrstore import ZarrStore
 
 LAT = np.array([-2.0, -1.0, 0.0, 1.0], dtype="float64")
 LON = np.array([10.0, 11.0, 12.0, 13.0, 14.0], dtype="float64")
@@ -38,13 +38,11 @@ def _day(idx: int) -> xr.DataArray:
 
 
 def _make_store(tmp_path, time_chunk=3) -> ZarrStore:
-    gcfg = GlobalCfg(s3=S3Cfg(bucket="unused"),
-                     zarr=ZarrCfg(time_chunk=time_chunk, spatial_chunk=2))
     dcfg = DatasetCfg(
         name="testds", version="v1", source="http_geotiff",
         start=START, end=END, variables={VARIABLE: VariableCfg(units="K")},
     )
-    store = ZarrStore(gcfg, dcfg, scene="scene00", local_only=True, out_dir=tmp_path)
+    store = ZarrStore(dcfg, "scene00", str(tmp_path), time_chunk, 2)
     template = xr.DataArray(
         _value(0), dims=("latitude", "longitude"),
         coords={"latitude": LAT, "longitude": LON},
@@ -58,6 +56,7 @@ def _reopen(store) -> xr.Dataset:
 
 
 def test_single_and_batch_roundtrip(tmp_path):
+    """Single and batch roundtrip."""
     store = _make_store(tmp_path)
 
     store.write(_day(5).isel(time=0), VARIABLE, START + dt.timedelta(days=5))
@@ -73,6 +72,7 @@ def test_single_and_batch_roundtrip(tmp_path):
 
 
 def test_non_contiguous_batch_splits_into_runs(tmp_path):
+    """Non contiguous batch splits into runs."""
     store = _make_store(tmp_path)
     # gap at index 8: region="auto" cannot write this as one slice
     store.write_batch(xr.concat([_day(7), _day(9)], dim="time"), VARIABLE)
@@ -84,6 +84,7 @@ def test_non_contiguous_batch_splits_into_runs(tmp_path):
 
 
 def test_out_of_order_batch(tmp_path):
+    """Out of order batch."""
     store = _make_store(tmp_path)
     store.write_batch(xr.concat([_day(2), _day(0), _day(1)], dim="time"), VARIABLE)
 
@@ -93,6 +94,7 @@ def test_out_of_order_batch(tmp_path):
 
 
 def test_align_caches_grid_and_checks_mismatch(tmp_path):
+    """Align caches grid and checks mismatch."""
     store = _make_store(tmp_path)
     assert store._grid is None
 
@@ -112,9 +114,7 @@ def test_align_caches_grid_and_checks_mismatch(tmp_path):
 
 
 def test_ensure_variables_adds_without_touching_existing_data(tmp_path):
-    """A variable added to the YAML after a store was built must be allocated
-    into it, leaving already-written data, the group attrs and the ledger alone.
-    """
+    """A variable added to the YAML after a store was built must be allocated"""
     store = _make_store(tmp_path)
     store.write_batch(xr.concat([_day(0), _day(1)], dim="time"), VARIABLE)
     store.update_ledger(VARIABLE, written=[START, START + dt.timedelta(days=1)])
@@ -152,10 +152,7 @@ if __name__ == "__main__":
 
 
 def test_an_all_nan_write_never_deletes(tmp_path, monkeypatch):
-    """La cuenta nueva de AWS (suyana-dev) no permite borrar, ni siquiera una
-    clave que no existe. zarr 3, por defecto, BORRA el chunk cuando lo que le
-    toca escribir es todo NaN (un pedazo de océano en cpc o era5-land), así que
-    toda escritura así fallaba con AccessDenied. Tiene que escribirlo, no borrarlo."""
+    """La cuenta nueva de AWS (suyana-dev) no permite borrar, ni siquiera una"""
     import fsspec.implementations.local as local
 
     store = _make_store(tmp_path)
@@ -176,8 +173,7 @@ def test_an_all_nan_write_never_deletes(tmp_path, monkeypatch):
 
 
 def test_extending_the_time_axis_never_deletes(tmp_path, monkeypatch):
-    """Lo mismo al estirar el eje de tiempo: lo que se agrega es todo NaN.
-    (time_chunk=5 para que los 10 días del cubo de prueba cierren en chunks.)"""
+    """Lo mismo al estirar el eje de tiempo: lo que se agrega es todo NaN."""
     import fsspec.implementations.local as local
 
     store = _make_store(tmp_path, time_chunk=5)
