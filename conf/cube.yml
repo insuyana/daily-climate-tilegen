@@ -25,7 +25,7 @@ cpc:
 # With era5_cds all tiles share ONE CDS request (cds_fetch_area); the EDH / ARCO mirrors have no queue.
 era5:
   res: 0.25
-  ocean: true
+  ocean: false
   jobs:
     era5: {days: 45, source: era5_cds, variables: [t2m_mean, t2m_max, t2m_min, precip_sum, ssrd_sum, sd_mean, rsn_mean, fg10_max]}
     # Mirror alternatives (no CDS queue); uncomment to use them instead of / next to era5:
@@ -35,7 +35,7 @@ era5:
 era5-land:
   res: 0.1
   jobs:
-    era5-land: {days: 120, source: era5_edh}
+    era5-land: {days: 120, source: era5_cds}
 
 chirps-v3:
   res: 0.05
